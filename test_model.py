@@ -4,7 +4,7 @@ from groq import Groq
 from x5lite.engine import X5LiteEngine
 
 # Load env variables from .env
-load_dotenv()
+load_dotenv(override=True)
 
 def test_chat(prompt, test_num):
     print(f"\n==========================================")
