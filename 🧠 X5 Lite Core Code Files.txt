@@ -1,0 +1,105 @@
+🧠 Core Code Files
+Below is the actual code for X5Lite. This is safe, lightweight, and reveals nothing about X5Pro.
+x5lite/engine.py
+python
+class X5LiteEngine:
+    """
+    X5-Lite: Lightweight cognitive enhancement layer for LLM agents.
+    Provides:
+    - basic oracle (9–16 states)
+    - simple coherence scoring
+    - Lo-Shu cycle phase tracking
+    - basic decision policy
+    """
+
+    def __init__(self):
+        from .oracle import LiteOracle
+        from .coherence import CoherenceScorer
+        from .cycle import LoShuCycle
+        from .policy import DecisionPolicy
+
+        self.oracle = LiteOracle()
+        self.coherence = CoherenceScorer()
+        self.cycle = LoShuCycle()
+        self.policy = DecisionPolicy()
+
+    def enhance(self, text: str):
+        state = self.oracle.update(text)
+        phase = self.cycle.next_phase()
+        score = self.coherence.score(text)
+
+        decision = self.policy.decide(
+            text=text,
+            oracle_state=state,
+            coherence=score,
+            phase=phase
+        )
+
+        return {
+            "input": text,
+            "oracle_state": state,
+            "coherence": score,
+            "cycle_phase": phase,
+            "decision": decision
+        }
+x5lite/oracle.py
+python
+class LiteOracle:
+    """
+    Simplified symbolic oracle with 9–16 states.
+    Evolves based on text patterns.
+    """
+
+    def __init__(self):
+        self.state = 0
+        self.max_state = 15
+
+    def update(self, text: str):
+        delta = len(text) % 3
+        self.state = (self.state + delta) % self.max_state
+        return self.state
+x5lite/coherence.py
+python
+class CoherenceScorer:
+    """
+    Simple 1D coherence score based on text smoothness.
+    """
+
+    def score(self, text: str):
+        if not text:
+            return 0.0
+        return min(1.0, len(set(text.split())) / 10)
+x5lite/cycle.py
+python
+class LoShuCycle:
+    """
+    9-phase cognitive rhythm.
+    """
+
+    def __init__(self):
+        self.phase = 0
+
+    def next_phase(self):
+        self.phase = (self.phase + 1) % 9
+        return self.phase
+x5lite/policy.py
+python
+class DecisionPolicy:
+    """
+    Basic decision policy:
+    - high coherence → accept
+    - low coherence → refine
+    """
+
+    def decide(self, text, oracle_state, coherence, phase):
+        if coherence > 0.5:
+            return "accept"
+        return "refine"
+⭐ examples/quickstart.py
+python
+from x5lite.engine import X5LiteEngine
+
+x5 = X5LiteEngine()
+
+output = x5.enhance("Hello, this is a test message.")
+print(output)

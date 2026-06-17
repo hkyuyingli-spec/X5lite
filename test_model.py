@@ -1,0 +1,78 @@
+import os
+from dotenv import load_dotenv
+from groq import Groq
+from x5lite.engine import X5LiteEngine
+
+# Load env variables from .env
+load_dotenv()
+
+def test_chat(prompt, test_num):
+    print(f"\n==========================================")
+    print(f"TEST {test_num}: Prompt = '{prompt}'")
+    print(f"==========================================")
+    
+    # Instantiating client and cognitive engine
+    client = Groq()
+    x5 = X5LiteEngine()
+    
+    # 1. Generate primary candidate response
+    print("Generating response from Groq (llama-3.3-70b-versatile)...")
+    completion = client.chat.completions.create(
+        model="llama-3.3-70b-versatile",
+        messages=[
+            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "user", "content": prompt}
+        ],
+        temperature=0.7
+    )
+    candidate_text = completion.choices[0].message.content
+    print(f"--- Candidate Output ---\n{candidate_text}\n------------------------")
+    
+    # 2. Enhance candidate using the X5Lite Engine
+    print("Running through X5Lite Cognitive Layer...")
+    x5_eval = x5.enhance(candidate_text)
+    print(f"Oracle State: S-{x5_eval['oracle_state']}")
+    print(f"Lo Shu Cycle Phase: {x5_eval['cycle_phase']}")
+    print(f"Coherence Score: {x5_eval['coherence']:.2f}")
+    print(f"Gating Decision: {x5_eval['decision']}")
+    
+    # 3. Handle refinement gating if triggered
+    if x5_eval["decision"] == "refine":
+        print("\n[!] Gating decision is REFINE. Triggering refinement...")
+        refinement_instruction = (
+            f"The following response failed the cognitive coherence check (score: {x5_eval['coherence']:.2f} <= 0.50). "
+            f"Please rewrite and refine this response to improve its flow, structure, clarity, and logical consistency. "
+            f"Do not include any metadata or explanations. Provide only the refined response.\n\nOriginal:\n{candidate_text}"
+        )
+        refine_completion = client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=[
+                {"role": "system", "content": "You are a precise refinement engine."},
+                {"role": "user", "content": refinement_instruction}
+            ],
+            temperature=0.5
+        )
+        refined_text = refine_completion.choices[0].message.content
+        print(f"--- Refined Output ---\n{refined_text}\n----------------------")
+        
+        # Re-enhance refined output to update final state & coherence
+        x5_eval_refined = x5.enhance(refined_text)
+        print(f"Refined Coherence Score: {x5_eval_refined['coherence']:.2f}")
+        print(f"Refined Decision: {x5_eval_refined['decision']}")
+    else:
+        print("[+] Gating decision is ACCEPT. Output accepted on first pass.")
+
+def main():
+    prompts = [
+        "What is the capital of France?",
+        "Write a short, fragmented, disorganized sentence of words with random punctuation and no structure.",
+        "Explain the Lo Shu Magic Square in one clear sentence."
+    ]
+    for i, p in enumerate(prompts, 1):
+        try:
+            test_chat(p, i)
+        except Exception as e:
+            print(f"Error testing prompt {i}: {e}")
+
+if __name__ == "__main__":
+    main()
