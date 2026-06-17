@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # 🧠 X5Lite — Cognitive Enhancement Layer for LLM Agents
 
 X5Lite is the open-core version of the X5 Cognitive Engine — a lightweight module that adds symbolic state, cyclic reasoning, and coherence control to any LLM agent. It is simple, safe, and easy to integrate, giving developers a direct way to embed structured cognition into their agent workflows.
@@ -86,3 +87,7 @@ X5Pro unlocks:
 
 ## 📄 License
 X5Lite is open-core under the MIT license. See `LICENSE` for details.
+=======
+# X5lite
+cognitive chatbot
+>>>>>>> 2d6eba6f0769c789288955a416db97280b681840
