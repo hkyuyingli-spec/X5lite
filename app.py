@@ -1,12 +1,11 @@
+from dotenv import load_dotenv
+load_dotenv()
+
 import os
 import streamlit as st
 import time
-from dotenv import load_dotenv
 from groq import Groq
 from x5lite.engine import X5LiteEngine
-
-# Load environment variables
-load_dotenv()
 
 # Page configuration
 st.set_page_config(
