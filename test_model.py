@@ -16,9 +16,9 @@ def test_chat(prompt, test_num):
     x5 = X5LiteEngine()
     
     # 1. Generate primary candidate response
-    print("Generating response from Groq (llama-3.3-70b-versatile)...")
+    print("Generating response from Groq (openai/gpt-oss-120b)...")
     completion = client.chat.completions.create(
-        model="llama-3.3-70b-versatile",
+        model="openai/gpt-oss-120b",
         messages=[
             {"role": "system", "content": "You are a helpful assistant."},
             {"role": "user", "content": prompt}
@@ -45,7 +45,7 @@ def test_chat(prompt, test_num):
             f"Do not include any metadata or explanations. Provide only the refined response.\n\nOriginal:\n{candidate_text}"
         )
         refine_completion = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model="openai/gpt-oss-120b",
             messages=[
                 {"role": "system", "content": "You are a precise refinement engine."},
                 {"role": "user", "content": refinement_instruction}
