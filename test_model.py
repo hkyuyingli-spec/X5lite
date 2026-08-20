@@ -6,6 +6,17 @@ from x5lite.engine import X5LiteEngine
 # Load env variables from .env
 load_dotenv(override=True)
 
+# Groq model IDs: https://console.groq.com/docs/models
+# Keep this configurable because Groq can deprecate hosted model IDs.
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+GROQ_MODEL = os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL)
+
+X5LITE_IDENTITY_SYSTEM_PROMPT = (
+    "You are X5Lite, a cognitive AI assistant. You are not ChatGPT and you are "
+    "not made by OpenAI. If asked about your identity, say you are X5Lite. Do "
+    "not claim to be any other AI product."
+)
+
 def test_chat(prompt, test_num):
     print(f"\n==========================================")
     print(f"TEST {test_num}: Prompt = '{prompt}'")
@@ -16,11 +27,11 @@ def test_chat(prompt, test_num):
     x5 = X5LiteEngine()
     
     # 1. Generate primary candidate response
-    print("Generating response from Groq (openai/gpt-oss-120b)...")
+    print(f"Generating response from Groq ({GROQ_MODEL})...")
     completion = client.chat.completions.create(
-        model="openai/gpt-oss-120b",
+        model=GROQ_MODEL,
         messages=[
-            {"role": "system", "content": "You are a helpful assistant."},
+            {"role": "system", "content": X5LITE_IDENTITY_SYSTEM_PROMPT},
             {"role": "user", "content": prompt}
         ],
         temperature=0.7
@@ -45,9 +56,15 @@ def test_chat(prompt, test_num):
             f"Do not include any metadata or explanations. Provide only the refined response.\n\nOriginal:\n{candidate_text}"
         )
         refine_completion = client.chat.completions.create(
-            model="openai/gpt-oss-120b",
+            model=GROQ_MODEL,
             messages=[
-                {"role": "system", "content": "You are a precise refinement engine."},
+                {
+                    "role": "system",
+                    "content": (
+                        f"{X5LITE_IDENTITY_SYSTEM_PROMPT}\n\n"
+                        "You are a precise refinement engine."
+                    ),
+                },
                 {"role": "user", "content": refinement_instruction}
             ],
             temperature=0.5

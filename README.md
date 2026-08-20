@@ -38,6 +38,12 @@ This means your agent becomes more stable, less random, more consistent, and hig
 pip install x5lite
 ```
 
+### Chatbot configuration
+
+The Streamlit chatbot uses Groq. Copy `.env.example` to `.env`, set `GROQ_API_KEY`,
+and optionally set `GROQ_MODEL`. The default is `openai/gpt-oss-120b`.
+For active model IDs, see https://console.groq.com/docs/models.
+
 ---
 
 ## 🛠 Quick Start

@@ -7,6 +7,63 @@ import time
 from groq import Groq
 from x5lite.engine import X5LiteEngine
 
+# Groq model IDs: https://console.groq.com/docs/models
+# Keep this configurable because Groq can deprecate hosted model IDs.
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+GROQ_MODEL = os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL)
+
+X5LITE_IDENTITY_SYSTEM_PROMPT = (
+    "You are X5Lite, a cognitive AI assistant. You are not ChatGPT and you are "
+    "not made by OpenAI. If asked about your identity, say you are X5Lite. Do "
+    "not claim to be any other AI product."
+)
+
+# Helper functions for Groq API Token Management
+def count_tokens(text: str) -> int:
+    """Estimates token count for a text string."""
+    try:
+        import tiktoken
+        tokenizer = tiktoken.get_encoding("cl100k_base")
+        return len(tokenizer.encode(text))
+    except Exception:
+        # Fallback heuristic (~3.8 chars per token for English text)
+        return int(len(text) / 3.8) + 1
+
+def count_messages_tokens(messages: list) -> int:
+    """Calculates total estimated tokens for a list of chat completion messages."""
+    num_tokens = 0
+    for msg in messages:
+        num_tokens += 4  # Formatting overhead per message
+        num_tokens += count_tokens(msg.get("content", ""))
+    num_tokens += 3  # Conversation overhead
+    return num_tokens
+
+def prune_messages_for_tpm(system_content: str, history_messages: list, current_user_prompt: str, max_prompt_tokens: int = 8000) -> list:
+    """
+    Constructs message payload ensuring total estimated prompt tokens stay under max_prompt_tokens.
+    Preserves system prompt and latest user prompt, truncating oldest middle history as needed.
+    """
+    sys_msg = {"role": "system", "content": system_content}
+    usr_msg = {"role": "user", "content": current_user_prompt}
+    
+    base_tokens = count_messages_tokens([sys_msg, usr_msg])
+    remaining_budget = max_prompt_tokens - base_tokens
+    
+    kept_history = []
+    current_tokens = 0
+    
+    # Iterate backwards through history (excluding the current user prompt)
+    for msg in reversed(history_messages):
+        msg_dict = {"role": msg["role"], "content": msg["content"]}
+        msg_t = count_messages_tokens([msg_dict])
+        if current_tokens + msg_t <= remaining_budget:
+            kept_history.insert(0, msg_dict)
+            current_tokens += msg_t
+        else:
+            break
+            
+    return [sys_msg] + kept_history + [usr_msg]
+
 # Page configuration
 st.set_page_config(
     page_title="X5Lite Cognitive Chatbot",
@@ -161,17 +218,25 @@ with st.sidebar:
     # 1. API Configuration
     st.markdown("### ⚙️ Client Config")
     
+    available_models = [
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-20b",
+        "qwen/qwen3.6-27b",
+        "groq/compound",
+        "groq/compound-mini",
+    ]
+    if GROQ_MODEL not in available_models:
+        available_models.insert(0, GROQ_MODEL)
+
     model_choice = st.selectbox(
         "LLM Model",
-        options=[
-            "openai/gpt-oss-120b",
-            "mixtral-8x7b-32768",
-            "gemma2-9b-it"
-        ],
-        index=0
+        options=available_models,
+        index=available_models.index(GROQ_MODEL),
     )
     
     temperature = st.slider("Temperature", min_value=0.0, max_value=2.0, value=0.7, step=0.1)
+    max_gen_tokens = st.slider("Max Response Tokens (max_tokens)", min_value=256, max_value=4096, value=1024, step=256, help="Limits max output tokens to prevent TPM rate limit overflow.")
+    max_prompt_tokens_limit = st.number_input("Max Prompt Tokens Limit", min_value=2000, max_value=10000, value=8000, step=500, help="Max prompt tokens reserved before auto-truncating history.")
     
     # 2. X5 Metrics Panels
     st.markdown("---")
@@ -303,24 +368,49 @@ if user_prompt:
         try:
             client = Groq()
             
-            # Prepare standard context messages
-            groq_messages = [
-                {"role": "system", "content": "You are a helpful and intelligent AI assistant powered by the X5Lite cognitive enhancement layer. Provide accurate, clear, and structured answers."}
-            ]
-            # Add past history
-            for hist in st.session_state.messages[:-1]: # exclude the current user prompt to align history
-                groq_messages.append({"role": hist["role"], "content": hist["content"]})
+            # Prepare system prompt and prune message history for TPM compliance
+            system_prompt_str = (
+                f"{X5LITE_IDENTITY_SYSTEM_PROMPT}\n\n"
+                "Provide accurate, clear, and structured answers."
+            )
             
-            # Append current query
-            groq_messages.append({"role": "user", "content": user_prompt})
+            # Auto-prune messages history so total prompt tokens <= max_prompt_tokens_limit (default 8000)
+            groq_messages = prune_messages_for_tpm(
+                system_content=system_prompt_str,
+                history_messages=st.session_state.messages[:-1], # exclude current turn
+                current_user_prompt=user_prompt,
+                max_prompt_tokens=max_prompt_tokens_limit
+            )
             
-            # Generate primary candidate
+            # Pre-check token count
+            estimated_prompt_tokens = count_messages_tokens(groq_messages)
+            estimated_total_tpm = estimated_prompt_tokens + max_gen_tokens
+            
+            status_placeholder.info(f"🔄 Running LLM generation (Estimated Tokens: Prompt={estimated_prompt_tokens}, Max Output={max_gen_tokens}, Total Request={estimated_total_tpm})...")
+            
+            # Generate primary candidate with explicit max_tokens
             completion = client.chat.completions.create(
                 model=model_choice,
                 messages=groq_messages,
-                temperature=temperature
+                temperature=temperature,
+                max_tokens=max_gen_tokens
             )
             candidate_text = completion.choices[0].message.content
+            
+            # Log real API usage metrics returned by Groq
+            if hasattr(completion, 'usage') and completion.usage:
+                act_prompt = completion.usage.prompt_tokens
+                act_comp = completion.usage.completion_tokens
+                act_total = completion.usage.total_tokens
+                drift = act_prompt - estimated_prompt_tokens
+                print(f"[GROQ API USAGE LOG] Primary Call -> Estimated Prompt: {estimated_prompt_tokens} | Actual Prompt: {act_prompt} | Drift: {drift:+d} tokens | Completion: {act_comp} | Total: {act_total}")
+                st.session_state["last_usage"] = {
+                    "estimated_prompt": estimated_prompt_tokens,
+                    "actual_prompt": act_prompt,
+                    "drift": drift,
+                    "completion": act_comp,
+                    "total": act_total
+                }
             
             # 3. Enhance response using X5Lite Cognitive Layer
             status_placeholder.info("🧬 Processing response through X5Lite Cognitive Layer...")
@@ -336,6 +426,11 @@ if user_prompt:
                 raw_candidate = candidate_text
                 status_placeholder.warning("⚠️ Low coherence detected ({:.2f}). Triggering refinement step...".format(initial_coherence))
                 
+                # Truncate raw candidate draft if it exceeds prompt budget
+                max_draft_chars = max_prompt_tokens_limit * 3  # safe character budget
+                if len(raw_candidate) > max_draft_chars:
+                    raw_candidate = raw_candidate[:max_draft_chars] + "...[truncated]"
+                
                 # Construct refinement prompt context
                 refinement_instruction = (
                     "The following generated response failed the cognitive coherence check (score: {:.2f} <= 0.50). "
@@ -344,18 +439,37 @@ if user_prompt:
                     "Provide only the refined response.\n\nOriginal Draft:\n{}"
                 ).format(initial_coherence, raw_candidate)
                 
+                refine_system = (
+                    f"{X5LITE_IDENTITY_SYSTEM_PROMPT}\n\n"
+                    "You are a precise refinement engine. Re-write responses to be "
+                    "cohesive, clear, and structured."
+                )
                 refine_messages = [
-                    {"role": "system", "content": "You are a precise refinement engine. Re-write responses to be cohesive, clear, and structured."},
+                    {"role": "system", "content": refine_system},
                     {"role": "user", "content": refinement_instruction}
                 ]
                 
-                # Call Groq again to get the refined output
+                # Token pre-check for refinement call
+                refine_prompt_tokens = count_messages_tokens(refine_messages)
+                refine_total_tpm = refine_prompt_tokens + max_gen_tokens
+                status_placeholder.info(f"🧬 Refining output (Refinement Tokens: Prompt={refine_prompt_tokens}, Max Output={max_gen_tokens}, Total={refine_total_tpm})...")
+                
+                # Call Groq again to get the refined output with max_tokens set
                 refine_completion = client.chat.completions.create(
                     model=model_choice,
                     messages=refine_messages,
-                    temperature=max(0.2, temperature - 0.2) # reduce randomness for refinement
+                    temperature=max(0.2, temperature - 0.2), # reduce randomness for refinement
+                    max_tokens=max_gen_tokens
                 )
                 refined_text = refine_completion.choices[0].message.content
+                
+                # Log real API usage metrics for refinement call
+                if hasattr(refine_completion, 'usage') and refine_completion.usage:
+                    r_act_prompt = refine_completion.usage.prompt_tokens
+                    r_act_comp = refine_completion.usage.completion_tokens
+                    r_act_total = refine_completion.usage.total_tokens
+                    r_drift = r_act_prompt - refine_prompt_tokens
+                    print(f"[GROQ API USAGE LOG] Refinement Call -> Estimated Prompt: {refine_prompt_tokens} | Actual Prompt: {r_act_prompt} | Drift: {r_drift:+d} tokens | Completion: {r_act_comp} | Total: {r_act_total}")
                 
                 # Re-run the engine over refined output to update final state & coherence
                 status_placeholder.info("🧬 Confirming coherence of refined output...")
@@ -396,4 +510,12 @@ if user_prompt:
             
         except Exception as e:
             status_placeholder.empty()
-            st.error(f"Error during chatbot response generation: {e}")
+            err_msg = str(e)
+            if "rate_limit_exceeded" in err_msg or "413" in err_msg:
+                st.error("⚠️ **Groq Rate Limit Exceeded (TPM Limit 12,000)**: The total request size (prompt + max response tokens) exceeded your model tier's per-minute quota.\n\n"
+                         "**Automatic Fixes Applied:**\n"
+                         "- Dynamic history truncation is active.\n"
+                         "- Lower the 'Max Response Tokens (max_tokens)' slider in the sidebar or 'Max Prompt Tokens Limit'.\n"
+                         "- Consider switching to `openai/gpt-oss-20b` for a smaller Groq-hosted model.")
+            else:
+                st.error(f"Error during chatbot response generation: {e}")
